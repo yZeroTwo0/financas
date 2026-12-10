@@ -23,12 +23,41 @@ export function Sheet({ title, onClose, children, footer, as = 'div', onSubmit }
   }, [closing, onClose])
 
   useEffect(() => {
+    const html = document.documentElement
     const prev = document.body.style.overflow
+    const prevHtml = html.style.overflow
     document.body.style.overflow = 'hidden'
+    html.style.overflow = 'hidden' // iOS só trava o fundo com overflow no <html> também
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close()
     window.addEventListener('keydown', onKey)
-    return () => { document.body.style.overflow = prev; window.removeEventListener('keydown', onKey) }
+    return () => { document.body.style.overflow = prev; html.style.overflow = prevHtml; window.removeEventListener('keydown', onKey) }
   }, [close])
+
+  // iPhone: o teclado não encolhe o layout; acompanha a área visível para o sheet ficar acima dele
+  const bgRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    const vv = window.visualViewport
+    const bg = bgRef.current
+    if (!vv || !bg) return
+    const sync = () => {
+      const kb = window.innerHeight - vv.height - vv.offsetTop > 80 // teclado aberto
+      bg.style.top = `${vv.offsetTop}px`
+      bg.style.height = `${vv.height}px`
+      bg.style.bottom = 'auto'
+      bg.style.setProperty('--vvh', `${vv.height}px`)
+      bg.style.setProperty('--sheet-safe-bottom', kb ? '0px' : 'var(--safe-bottom)')
+    }
+    sync()
+    vv.addEventListener('resize', sync)
+    vv.addEventListener('scroll', sync)
+    // mantém o campo focado visível dentro do sheet
+    const onFocus = (e: FocusEvent) => {
+      const el = e.target as HTMLElement
+      if (el.matches('input, select, textarea')) window.setTimeout(() => el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 300)
+    }
+    bg.addEventListener('focusin', onFocus)
+    return () => { vv.removeEventListener('resize', sync); vv.removeEventListener('scroll', sync); bg.removeEventListener('focusin', onFocus) }
+  }, [])
 
   // arrastar para baixo para fechar
   const onPointerDown = (e: PointerEvent) => {
@@ -74,7 +103,7 @@ export function Sheet({ title, onClose, children, footer, as = 'div', onSubmit }
     onClick: (e: MouseEvent) => e.stopPropagation(),
   } as const
   return (
-    <div className={`sheet-bg ${closing ? 'closing' : ''}`} onClick={close}>
+    <div ref={bgRef} className={`sheet-bg ${closing ? 'closing' : ''}`} onClick={close}>
       {as === 'form'
         ? <form {...common} ref={(el) => { sheetRef.current = el }} onSubmit={onSubmit}>{inner}</form>
         : <div {...common} ref={(el) => { sheetRef.current = el }}>{inner}</div>}
