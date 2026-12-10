@@ -108,6 +108,25 @@ function pickCategory(cats: Cat[], pluggyCat: string | null | undefined, descrip
 const isCardBillPayment = (t: PTx) =>
   /credit card payment/i.test(t.category ?? '') || /pagamento (de |da )?fatura|pagamento recebido/i.test(t.description ?? '')
 
+const cap = (s: string) => s.replace(/(^|\s)(\p{Ll})/gu, (_, sp, ch) => sp + ch.toUpperCase())
+
+/** Banco de origem do item. No Meu Pluggy o conector é sempre "MeuPluggy", então:
+ *  1) secret opcional PLUGGY_ITEM_NAMES="itemId=Nubank,itemId=Mercado Pago"
+ *  2) nome de banco conhecido nas contas ou no próprio item
+ *  3) nome do conector, se não for o MeuPluggy */
+const KNOWN_BANKS = ['Nubank', 'Mercado Pago', 'Banco Inter', 'Itaú', 'Bradesco', 'Santander', 'Caixa Econômica', 'C6 Bank', 'Banco do Brasil', 'PicPay', 'PagBank', 'Sicoob', 'Sicredi', 'Will Bank', 'BTG Pactual']
+function institutionName(itemId: string, item: Dict & { connector?: { name?: string } }, accounts: PAccount[]) {
+  for (const pair of env('PLUGGY_ITEM_NAMES').split(',')) {
+    const [id, name] = pair.split('=').map((x) => x?.trim())
+    if (id === itemId && name) return name
+  }
+  const haystack = norm([...accounts.flatMap((a) => [a.name, a.marketingName ?? '', JSON.stringify(a)]), JSON.stringify(item)].join(' '))
+  const hit = KNOWN_BANKS.find((b) => new RegExp(`\\b${norm(b)}\\b`).test(haystack))
+  if (hit) return hit
+  const c = item.connector?.name ?? ''
+  return c && !/meu ?pluggy/i.test(c) ? c : ''
+}
+
 function investmentKind(i: PInvestment) {
   const st = (i.subtype ?? '').toUpperCase()
   if (/TREASURY|TESOURO/.test(st)) return 'Tesouro Direto'
@@ -175,15 +194,17 @@ async function syncUser(db: SupabaseClient, userId: string, counts: Record<strin
   const add = (k: string, n: number) => { counts[k] = (counts[k] ?? 0) + n }
 
   for (const itemId of itemIds) {
-    const item = await get<{ connector?: { name?: string } }>(`/items/${itemId}`)
-    const bank = item.connector?.name ?? 'Banco'
+    const item = await get<Dict & { connector?: { name?: string } }>(`/items/${itemId}`)
+    const accounts = await listPaged<PAccount>(get, `/accounts?itemId=${itemId}`)
+    const bank = institutionName(itemId, item, accounts)
 
     // Contas e cartões
-    const accounts = await listPaged<PAccount>(get, `/accounts?itemId=${itemId}`)
     // No Meu Pluggy o "conector" é sempre MeuPluggy: o nome do banco vem na própria conta
+    // Ex.: "Nubank Platinum", "Mercado Pago"
     const label = (a: PAccount) => {
-      const extra = a.marketingName && a.marketingName !== a.name ? ` · ${a.marketingName}` : ''
-      return /meu ?pluggy/i.test(bank) ? `${a.name}${extra}` : `${bank} · ${a.marketingName || a.name}`
+      const base = cap(a.marketingName || a.name || '')
+      if (!bank) return base || 'Conta'
+      return norm(base).includes(norm(bank)) ? base : `${bank} ${base}`.trim()
     }
     const bankAcc = accounts.filter((a) => a.type === 'BANK')
     const credit = accounts.filter((a) => a.type === 'CREDIT')
@@ -210,7 +231,10 @@ async function syncUser(db: SupabaseClient, userId: string, counts: Record<strin
     for (const [list, table, map] of [[bankAcc, 'accounts', acc.map], [credit, 'credit_cards', crd.map]] as const) {
       for (const a of list) {
         const id = map.get(a.id)
-        if (id) await db.from(table).update({ name: label(a) }).eq('id', id).like('name', 'MeuPluggy · %')
+        if (!id) continue
+        // só renomeia se o nome ainda é um dos automáticos das versões anteriores
+        const autos = [a.name, a.marketingName, `MeuPluggy · ${a.marketingName || a.name}`].filter(Boolean) as string[]
+        await db.from(table).update({ name: label(a) }).eq('id', id).eq('source', 'banco').in('name', autos)
       }
     }
 
@@ -278,11 +302,13 @@ async function syncUser(db: SupabaseClient, userId: string, counts: Record<strin
       const vals = { installment_amount: round2(installment), installments_total: total, installments_paid: paid, principal: l.contractAmount ?? null, interest_rate_monthly: monthly }
       return {
         external_id: l.id,
-        insert: { ...vals, name: l.productName || l.type || 'Empréstimo', lender: bank, first_due_date: isoDate(l.firstInstallmentDueDate) ?? isoDate(l.contractDate) ?? new Date().toISOString().slice(0, 10) },
+        insert: { ...vals, name: l.productName || l.type || 'Empréstimo', lender: bank || null, first_due_date: isoDate(l.firstInstallmentDueDate) ?? isoDate(l.contractDate) ?? new Date().toISOString().slice(0, 10) },
         update: vals,
       }
     })
     add('emprestimos_novos', (await upsertByExternal(db, 'loans', userId, loanRows)).inserted)
+    if (bank) await db.from('loans').update({ lender: bank }).eq('user_id', userId).eq('source', 'banco').eq('lender', 'MeuPluggy')
+      .in('external_id', loans.map((l) => l.id))
 
     // Investimentos
     const invs = (await listPaged<PInvestment>(get, `/investments?itemId=${itemId}`).catch(() => [] as PInvestment[]))
