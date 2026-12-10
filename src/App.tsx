@@ -1,5 +1,5 @@
 import {
-  ArrowLeftRight, CalendarClock, ChartPie, CreditCard, Ellipsis, HandCoins, LayoutDashboard, LogOut, Plus, Settings2,
+  ArrowLeftRight, CalendarClock, ChartPie, CreditCard, Ellipsis, HandCoins, LayoutDashboard, LogOut, Plus, RefreshCw, Settings2,
   Target, TrendingUp, Wallet, type LucideIcon,
 } from 'lucide-react'
 import { HashRouter, NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom'
@@ -81,6 +81,9 @@ function Shell({ email }: { email: string }) {
           </NavLink>
         ))}
         <div className="side-foot">
+          <NavLink to="/mais" className="side-link">
+            <RefreshCw size={19} strokeWidth={1.75} /> Bancos
+          </NavLink>
           <div className="side-user" title={email}>{email}</div>
           <button className="side-link" style={{ width: '100%' }} onClick={() => supabase.auth.signOut()}>
             <LogOut size={19} strokeWidth={1.75} /> Sair
