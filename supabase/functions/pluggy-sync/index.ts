@@ -233,7 +233,8 @@ async function syncUser(db: SupabaseClient, userId: string, counts: Record<strin
         const id = map.get(a.id)
         if (!id) continue
         // só renomeia se o nome ainda é um dos automáticos das versões anteriores
-        const autos = [a.name, a.marketingName, `MeuPluggy · ${a.marketingName || a.name}`].filter(Boolean) as string[]
+        const raw = [a.name, a.marketingName, `MeuPluggy · ${a.marketingName || a.name}`].filter(Boolean) as string[]
+        const autos = [...new Set([...raw, ...raw.map(cap)])]
         await db.from(table).update({ name: label(a) }).eq('id', id).eq('source', 'banco').in('name', autos)
       }
     }
