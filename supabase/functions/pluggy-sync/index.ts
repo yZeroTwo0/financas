@@ -71,30 +71,31 @@ const day = (iso?: string | null) => (iso ? new Date(iso).getUTCDate() : null)
 const isoDate = (iso?: string | null) => (iso ? iso.slice(0, 10) : null)
 const round2 = (n: number) => Math.round(n * 100) / 100
 
-/** Categoria da Pluggy (inglês) -> palavras dos nomes de categoria do app */
+/** Categoria da Pluggy (inglês ou português) e descrição -> nomes de categoria do app (sem acento, minúsculo) */
 const CATEGORY_RULES: [RegExp, RegExp][] = [
-  [/salary|wage|payroll/, /salario/],
-  [/groceries|supermarket/, /mercado/],
-  [/eating out|restaurant|food|delivery|bar/, /alimentacao|restaurante|comida/],
-  [/transport|taxi|ride|gas station|fuel|parking|toll|vehicle|automotive/, /transporte|combustivel|carro/],
-  [/health|pharmac|drugstore|hospital|clinic|dentist|wellness/, /saude|farmacia/],
-  [/education|school|course|book|university/, /educacao|curso/],
-  [/streaming|digital services|subscription|software|music|video/, /assinatura|streaming/],
-  [/housing|rent|utilities|electricity|water|condo|real estate/, /moradia|casa|aluguel/],
-  [/leisure|entertainment|travel|airline|accommodation|tickets|gaming|sports/, /lazer|viagem/],
-  [/telecom|internet|mobile|phone/, /internet|telefone|celular|moradia/],
-  [/tax|fee|interest|iof/, /imposto|taxa|tarifa/],
-  [/insurance/, /seguro/],
-  [/shopping|clothing|electronics|department/, /compras|roupa/],
+  [/salary|wage|payroll|salario|proventos|holerite/, /salario/],
+  [/groceries|supermarket|supermercado|mercado|atacad|assai|carrefour|hortifruti|padaria|bakery/, /mercado/],
+  [/eating out|restaurant|food|delivery|\bbar\b|alimentacao|restaurante|lanchonete|ifood|rappi|burger|pizza|cafe/, /alimentacao|restaurante|comida/],
+  [/transport|taxi|ride|gas station|fuel|parking|toll|vehicle|automotive|uber|\b99\b|posto|combustivel|estacionamento|pedagio|shell|ipiranga|metro|onibus/, /transporte|combustivel|carro/],
+  [/health|pharmac|drugstore|hospital|clinic|dentist|wellness|saude|farmacia|drogaria|drogasil|raia|pague menos|medic|laborat/, /saude|farmacia/],
+  [/education|school|course|book|university|educacao|escola|curso|faculdade|livraria|udemy|alura/, /educacao|curso/],
+  [/streaming|digital services|subscription|software|music|video|assinatura|netflix|spotify|disney|hbo|max\b|prime video|youtube|apple\.com|google|icloud|chatgpt|openai/, /assinatura|streaming/],
+  [/housing|rent|utilities|electricity|water|condo|real estate|aluguel|condominio|energia|enel|cemig|sabesp|copel|light\b|moradia/, /moradia|casa|aluguel/],
+  [/telecom|internet|mobile|phone|telefone|celular|vivo|claro|\btim\b|\boi\b/, /internet|telefone|celular|moradia/],
+  [/leisure|entertainment|travel|airline|accommodation|tickets|gaming|sports|lazer|viagem|cinema|ingresso|steam|playstation|xbox|hotel|airbnb|latam|\bgol\b|\bazul\b/, /lazer|viagem/],
+  [/tax|fee|iof|tarifa|imposto|anuidade/, /imposto|taxa|tarifa/],
+  [/insurance|seguro/, /seguro/],
+  [/shopping|clothing|electronics|department|compras|roupa|amazon|mercadolivre|mercado livre|shopee|aliexpress|shein|magalu|kabum/, /compras|roupa/],
 ]
 
 interface Cat { id: string; name: string; type: 'receita' | 'despesa' }
-function pickCategory(cats: Cat[], pluggyCat: string | null | undefined, type: 'receita' | 'despesa') {
+function pickCategory(cats: Cat[], pluggyCat: string | null | undefined, description: string, type: 'receita' | 'despesa') {
   const mine = cats.filter((c) => c.type === type)
-  const pc = norm(pluggyCat ?? '')
-  if (pc) {
+  // primeiro pela categoria da Pluggy, depois pela descrição
+  for (const text of [norm(pluggyCat ?? ''), norm(description ?? '')]) {
+    if (!text) continue
     for (const [re, target] of CATEGORY_RULES) {
-      if (!re.test(pc)) continue
+      if (!re.test(text)) continue
       const hit = mine.find((c) => target.test(norm(c.name)))
       if (hit) return hit.id
     }
@@ -168,6 +169,7 @@ async function syncUser(db: SupabaseClient, userId: string, counts: Record<strin
   const { data: catData, error: catErr } = await db.from('categories').select('id, name, type').eq('user_id', userId)
   if (catErr) throw new Error(`categories: ${catErr.message}`)
   const cats = (catData ?? []) as Cat[]
+  const generic = new Set(cats.filter((c) => /^(outros|outras receitas)$/.test(norm(c.name))).map((c) => c.id))
 
   const get = pluggyGet(await pluggyAuth())
   const add = (k: string, n: number) => { counts[k] = (counts[k] ?? 0) + n }
@@ -233,11 +235,23 @@ async function syncUser(db: SupabaseClient, userId: string, counts: Record<strin
           installment_total: meta?.totalInstallments && meta.totalInstallments > 1 ? meta.totalInstallments : null,
         }
         // Categoria só na criação: se você trocar a categoria no app, ela fica.
-        rows.push({ external_id: t.id, insert: { ...base, category_id: pickCategory(cats, t.category, type) }, update: base })
+        rows.push({ external_id: t.id, insert: { ...base, category_id: pickCategory(cats, t.category, t.description, type) }, update: base })
       }
       const r = await upsertByExternal(db, 'transactions', userId, rows)
       add('lancamentos_novos', r.inserted)
       add('lancamentos_atualizados', r.updated)
+
+      // Recategoriza só os importados que ainda estão sem categoria ou na genérica (Outros / Outras receitas)
+      const wanted = new Map(rows.map((x) => [x.external_id, x.insert.category_id as string | null]))
+      const cur = await chunkedIn<{ id: string; external_id: string; category_id: string | null; source: string }>(
+        db, 'transactions', 'id, external_id, category_id, source', userId, [...wanted.keys()])
+      for (const c of cur) {
+        const want = wanted.get(c.external_id)
+        if (c.source !== 'banco' || !want || want === c.category_id) continue
+        if (c.category_id && !generic.has(c.category_id)) continue
+        await db.from('transactions').update({ category_id: want }).eq('id', c.id).eq('source', 'banco')
+        add('recategorizados', 1)
+      }
 
       // Saldo da conta = saldo do banco: initial_balance compensa os lançamentos que estão no app
       if (!isCard && localId) {

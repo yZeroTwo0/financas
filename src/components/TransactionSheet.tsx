@@ -1,4 +1,4 @@
-import { ArrowDownLeft, ArrowUpRight, CreditCard as CardIcon, Landmark, Minus, Plus } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, CreditCard as CardIcon, Landmark, Minus, Plus, RefreshCw } from 'lucide-react'
 import { createContext, useCallback, useContext, useState, type FormEvent, type ReactNode } from 'react'
 import { notifyTxChanged, useLookups } from '../lib/data'
 import { money, todayISO } from '../lib/format'
@@ -7,7 +7,7 @@ import { supabase } from '../lib/supabase'
 import type { CreditCard, Transaction, TxType } from '../lib/types'
 import { AmountField, CategoryPicker, Modal, Segmented, parseMoney, useTable } from '../lib/ui'
 
-type Draft = Omit<Transaction, 'id' | 'source'> & { id?: string; amountText: string }
+type Draft = Omit<Transaction, 'id' | 'source'> & { id?: string; source?: Transaction['source']; amountText: string }
 const empty = (): Draft => ({ date: todayISO(), description: '', amount: 0, amountText: '', type: 'despesa', category_id: null, account_id: null, card_id: null })
 
 const Ctx = createContext<(tx?: Transaction) => void>(() => {})
@@ -40,9 +40,19 @@ function TransactionSheet({ initial, onClose }: { initial: Draft; onClose: () =>
   const isCard = draft.type === 'despesa' && !!draft.card_id
   const canSplit = isCard && !draft.id
   const isInstallment = !!draft.installment_group && (draft.installment_total ?? 1) > 1
+  // Importado do banco: só a categoria pode mudar (o resto vem da sincronização)
+  const fromBank = !!draft.id && draft.source === 'banco'
 
   async function save(e: FormEvent) {
     e.preventDefault()
+    if (fromBank) {
+      setSaving(true)
+      const { error: err } = await supabase.from('transactions').update({ category_id: draft.category_id || null }).eq('id', draft.id!)
+      setSaving(false)
+      if (err) return setError(friendlyError(err))
+      notifyTxChanged()
+      return onClose()
+    }
     const amount = parseMoney(draft.amountText)
     if (!(amount > 0)) return setError('Informe um valor maior que zero.')
     setSaving(true)
@@ -88,9 +98,23 @@ function TransactionSheet({ initial, onClose }: { initial: Draft; onClose: () =>
 
   return (
     <Modal title={draft.id ? 'Editar lançamento' : 'Novo lançamento'} onClose={onClose} onSubmit={save}
-      onDelete={draft.id && !isInstallment ? () => removeFrom(null) : undefined}
-      deleteOptions={isInstallment ? [{ label: 'Só esta', onClick: () => removeFrom(null) }, { label: 'Esta e as próximas', onClick: () => removeFrom(draft.installment_no ?? 1) }] : undefined}
+      onDelete={draft.id && !isInstallment && !fromBank ? () => removeFrom(null) : undefined}
+      deleteOptions={isInstallment && !fromBank ? [{ label: 'Só esta', onClick: () => removeFrom(null) }, { label: 'Esta e as próximas', onClick: () => removeFrom(draft.installment_no ?? 1) }] : undefined}
       saving={saving} error={error}>
+      {fromBank ? <>
+        <div className="small muted" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <RefreshCw size={14} /> Importado do banco: valor, data e descrição vêm da sincronização. Você pode trocar a categoria.
+        </div>
+        <label className="field"><span>{draft.type === 'despesa' ? 'Despesa' : 'Receita'}{draft.installment_total ? ` · parcela ${draft.installment_no}/${draft.installment_total}` : ''}</span>
+          <input disabled value={money(draft.amount)} />
+        </label>
+        <label className="field"><span>Descrição</span><input disabled value={draft.description} /></label>
+        <label className="field"><span>Data</span><input type="date" disabled value={draft.date} /></label>
+        <label className="field"><span>{draft.card_id ? 'Cartão' : 'Conta'}</span>
+          <input disabled value={(draft.card_id ? cards.find((c) => c.id === draft.card_id)?.name : accounts.find((a) => a.id === draft.account_id)?.name) ?? ''} />
+        </label>
+        <CategoryPicker categories={cats} value={draft.category_id} onChange={(id) => setDraft({ ...draft, category_id: id })} />
+      </> : <>
       <Segmented<TxType> size="lg" value={draft.type} onChange={(tp) => setDraft({ ...draft, type: tp, category_id: null, card_id: tp === 'receita' ? null : draft.card_id })}
         options={[
           { value: 'despesa', label: <><ArrowUpRight size={17} /> Despesa</>, className: 't-despesa' },
@@ -158,6 +182,7 @@ function TransactionSheet({ initial, onClose }: { initial: Draft; onClose: () =>
           Aplicar descrição, categoria e cartão às próximas parcelas
         </label>
       )}
+      </>}
     </Modal>
   )
 }
