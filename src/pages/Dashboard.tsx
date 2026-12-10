@@ -1,4 +1,4 @@
-import { ArrowDownLeft, ArrowUpRight, CalendarCheck, ChartPie, ChevronRight, CreditCard as CardIcon, HandCoins, Inbox, Plus, Receipt, Wallet } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, CalendarCheck, ChartPie, ChevronRight, CreditCard as CardIcon, HandCoins, Inbox, Plus, Receipt, RefreshCw, Wallet } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import Donut from '../components/Donut'
@@ -198,7 +198,7 @@ export default function Dashboard() {
                 <CategoryChip category={c} />
                 <div className="row-main">
                   <span className="row-title">{i.description}</span>
-                  <span className="row-sub"><InstBadge t={i} />{c?.name ?? 'Sem categoria'}<span className="dot-sep" />{shortDate(i.date)}</span>
+                  <span className="row-sub"><InstBadge t={i} />{c?.name ?? 'Sem categoria'}<span className="dot-sep" />{shortDate(i.date)}{i.source === 'banco' && <><span className="dot-sep" /><RefreshCw size={12} aria-label="Importado do banco" /></>}</span>
                 </div>
                 <span className={`row-amount money ${i.type === 'receita' ? 'pos' : ''}`}>{i.type === 'receita' ? '+' : '−'}{money(i.amount)}</span>
               </button>
