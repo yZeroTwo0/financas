@@ -1,5 +1,5 @@
 import {
-  ArrowLeftRight, CalendarClock, ChartPie, CreditCard, Ellipsis, LayoutDashboard, LogOut, Plus, Settings2,
+  ArrowLeftRight, CalendarClock, ChartPie, CreditCard, Ellipsis, HandCoins, LayoutDashboard, LogOut, Plus, Settings2,
   Target, TrendingUp, Wallet, type LucideIcon,
 } from 'lucide-react'
 import { HashRouter, NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom'
@@ -12,6 +12,7 @@ import Cards from './pages/Cards'
 import Dashboard from './pages/Dashboard'
 import Goals from './pages/Goals'
 import Investments from './pages/Investments'
+import Loans from './pages/Loans'
 import Login from './pages/Login'
 import More from './pages/More'
 import Transactions from './pages/Transactions'
@@ -24,6 +25,7 @@ const NAV: NavItem[] = [
   { to: '/orcamento', label: 'Orçamento', icon: ChartPie, mobile: true, color: '#8b5cf6' },
   { to: '/contas', label: 'Contas a pagar', short: 'Contas', icon: CalendarClock, mobile: true, color: '#f59e0b' },
   { to: '/cartoes', label: 'Cartões', icon: CreditCard, mobile: false, color: '#0ea5e9' },
+  { to: '/emprestimos', label: 'Empréstimos', icon: HandCoins, mobile: false, color: '#f97316' },
   { to: '/metas', label: 'Metas', icon: Target, mobile: false, color: '#ec4899' },
   { to: '/investimentos', label: 'Investimentos', icon: TrendingUp, mobile: false, color: '#14b8a6' },
 ]
@@ -93,6 +95,7 @@ function Shell({ email }: { email: string }) {
           <Route path="/orcamento" element={<Budget />} />
           <Route path="/contas" element={<Bills />} />
           <Route path="/cartoes" element={<Cards />} />
+          <Route path="/emprestimos" element={<Loans />} />
           <Route path="/metas" element={<Goals />} />
           <Route path="/investimentos" element={<Investments />} />
           <Route path="/mais" element={<More items={NAV.filter((n) => !n.mobile)} email={email} />} />

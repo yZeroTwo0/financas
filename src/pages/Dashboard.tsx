@@ -1,4 +1,4 @@
-import { ArrowDownLeft, ArrowUpRight, CalendarCheck, ChartPie, ChevronRight, Inbox, Plus, Receipt, Wallet } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, CalendarCheck, ChartPie, ChevronRight, CreditCard as CardIcon, HandCoins, Inbox, Plus, Receipt, Wallet } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import Donut from '../components/Donut'
@@ -8,7 +8,9 @@ import { daysUntil, greeting, money, monthStart, shortDate } from '../lib/format
 import { CategoryChip, IconChip, NEUTRAL } from '../lib/icons'
 import { supabase } from '../lib/supabase'
 import type { Bill, Budget } from '../lib/types'
-import { EmptyState, MonthPicker, Progress, SkeletonRows } from '../lib/ui'
+import { EmptyState, InstBadge, MonthPicker, Progress, SkeletonRows } from '../lib/ui'
+import { useCards } from '../lib/finance'
+import { loanRemaining, useLoans } from './Loans'
 
 export default function Dashboard() {
   const [ref, setRef] = useState(() => new Date())
@@ -28,6 +30,12 @@ export default function Dashboard() {
   }, [month])
 
   const catOf = (id: string | null) => categories.find((c) => c.id === id)
+  const { summaries: cardSums } = useCards()
+  const { loans, missing: loansMissing } = useLoans()
+  const cardDebt = cardSums.reduce((s, c) => s + c.open + (c.closedPaid ? 0 : Math.max(0, c.closed)) + c.future, 0)
+  const loanDebt = loansMissing ? 0 : loans.reduce((s, l) => s + loanRemaining(l), 0)
+  const showDebt = cardSums.length > 0 || loans.length > 0
+  const unpaidInvoices = cardSums.filter((c) => c.closed > 0 && !c.closedPaid)
 
   // gastos por categoria (top 5 + "Outros")
   const byCat = new Map<string, number>()
@@ -57,7 +65,7 @@ export default function Dashboard() {
 
       <div className="dash">
         {/* Saldo do mês */}
-        <section className="hero span-12">
+        <section className={`hero ${showDebt ? 'span-8' : 'span-12'}`}>
           <div className="hero-label"><Wallet size={16} /> Saldo do mês</div>
           <div className="hero-value money">{loading ? '—' : money(t.saldo)}</div>
           <div className="hero-pills">
@@ -71,6 +79,25 @@ export default function Dashboard() {
             </div>
           </div>
         </section>
+
+        {/* Dívidas */}
+        {showDebt && (
+          <section className="card span-4">
+            <div className="card-title"><h2>Dívidas</h2>{loans.length > 0 ? <Link className="link" to="/emprestimos">Ver <ChevronRight size={16} /></Link> : <Link className="link" to="/cartoes">Ver <ChevronRight size={16} /></Link>}</div>
+            <small className="muted">Total a pagar</small>
+            <div className="debt-total money">{money(cardDebt + loanDebt)}</div>
+            {cardSums.length > 0 && (
+              <Link to="/cartoes" className="debt-line" style={{ color: 'var(--text)' }}>
+                <IconChip icon={CardIcon} color="#0ea5e9" size="sm" /><span className="grow">Cartões <span className="muted small">(faturas e parcelas)</span></span><strong className="money">{money(cardDebt)}</strong>
+              </Link>
+            )}
+            {loans.length > 0 && (
+              <Link to="/emprestimos" className="debt-line" style={{ color: 'var(--text)' }}>
+                <IconChip icon={HandCoins} color="#f97316" size="sm" /><span className="grow">Empréstimos</span><strong className="money">{money(loanDebt)}</strong>
+              </Link>
+            )}
+          </section>
+        )}
 
         {/* Gastos por categoria */}
         <section className="card span-7">
@@ -125,13 +152,26 @@ export default function Dashboard() {
         {/* Próximas contas */}
         <section className="card flush span-5">
           <div className="card-title"><h2>Próximas contas</h2><Link className="link" to="/contas">Ver todas <ChevronRight size={16} /></Link></div>
-          {bills === null ? <SkeletonRows n={3} /> : bills.length === 0 ? (
+          {unpaidInvoices.map((c) => {
+            const d = daysUntil(c.w.closed.due)
+            return (
+              <Link to="/cartoes" key={'inv' + c.card.id} className="row">
+                <IconChip icon={CardIcon} color="#0ea5e9" />
+                <div className="row-main"><span className="row-title">Fatura {c.card.name}</span><span className="row-sub">{shortDate(c.w.closed.due)}</span></div>
+                <div className="row-amount">
+                  <span className="money">{money(c.closed)}</span>
+                  <small>{d < 0 ? <span className="badge neg">Atrasada</span> : d === 0 ? <span className="badge warn">Vence hoje</span> : d <= 7 ? <span className="badge warn">em {d} {d === 1 ? 'dia' : 'dias'}</span> : <span className="muted">em {d} dias</span>}</small>
+                </div>
+              </Link>
+            )
+          })}
+          {bills === null ? <SkeletonRows n={3} /> : bills.length === 0 && unpaidInvoices.length === 0 ? (
             <EmptyState compact icon={CalendarCheck} title="Tudo em dia" text="Nenhuma conta pendente." />
           ) : bills.map((b) => {
             const d = daysUntil(b.due_date)
             return (
               <Link to="/contas" key={b.id} className="row">
-                <CategoryChip category={catOf(b.category_id)} />
+                {b.loan_id ? <IconChip icon={HandCoins} color="#f97316" /> : <CategoryChip category={catOf(b.category_id)} />}
                 <div className="row-main">
                   <span className="row-title">{b.description}</span>
                   <span className="row-sub">{shortDate(b.due_date)}</span>
@@ -158,7 +198,7 @@ export default function Dashboard() {
                 <CategoryChip category={c} />
                 <div className="row-main">
                   <span className="row-title">{i.description}</span>
-                  <span className="row-sub">{c?.name ?? 'Sem categoria'}<span className="dot-sep" />{shortDate(i.date)}</span>
+                  <span className="row-sub"><InstBadge t={i} />{c?.name ?? 'Sem categoria'}<span className="dot-sep" />{shortDate(i.date)}</span>
                 </div>
                 <span className={`row-amount money ${i.type === 'receita' ? 'pos' : ''}`}>{i.type === 'receita' ? '+' : '−'}{money(i.amount)}</span>
               </button>

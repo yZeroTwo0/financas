@@ -83,18 +83,28 @@ export function Sheet({ title, onClose, children, footer, as = 'div', onSubmit }
 }
 
 /** Formulário em sheet com Salvar / Excluir (com confirmação) */
-export function Modal({ title, onClose, onSubmit, onDelete, saving, error, children, submitLabel = 'Salvar' }: {
+export function Modal({ title, onClose, onSubmit, onDelete, deleteOptions, saving, error, children, submitLabel = 'Salvar' }: {
   title: string; onClose: () => void; onSubmit: (e: FormEvent) => void; onDelete?: () => void | Promise<void>
+  /** Se informado, ao excluir pergunta qual opção (ex.: "Só esta" / "Esta e as próximas") */
+  deleteOptions?: { label: string; onClick: () => void | Promise<void> }[]
   saving?: boolean; error?: string | null; children: ReactNode; submitLabel?: string
 }) {
   const [confirmDel, setConfirmDel] = useState(false)
   return (
     <Sheet title={title} onClose={onClose} as="form" onSubmit={onSubmit}
-      footer={() => (
+      footer={() => confirmDel && deleteOptions ? (
+        <div className="del-choice">
+          <span className="small muted">Excluir quais?</span>
+          <div className="del-choice-btns">
+            {deleteOptions.map((o) => <button key={o.label} type="button" className="btn danger" onClick={() => o.onClick()}>{o.label}</button>)}
+            <button type="button" className="btn ghost" onClick={() => setConfirmDel(false)}>Cancelar</button>
+          </div>
+        </div>
+      ) : (
         <>
-          {onDelete && (
-            <button type="button" className="btn danger" onClick={() => (confirmDel ? onDelete() : setConfirmDel(true))}
-              onBlur={() => setConfirmDel(false)} aria-label="Excluir">
+          {(onDelete || deleteOptions) && (
+            <button type="button" className="btn danger" onClick={() => (deleteOptions ? setConfirmDel(true) : confirmDel ? onDelete?.() : setConfirmDel(true))}
+              onBlur={() => !deleteOptions && setConfirmDel(false)} aria-label="Excluir">
               <Trash2 size={18} />{confirmDel && <span>Confirmar</span>}
             </button>
           )}
@@ -255,4 +265,9 @@ export async function saveRow(table: string, id: string | undefined, row: Record
 
 export async function deleteRow(table: string, id: string) {
   await supabase.from(table).delete().eq('id', id)
+}
+
+/** Selo "3/10" para lançamentos parcelados */
+export function InstBadge({ t }: { t: { installment_no?: number | null; installment_total?: number | null } }) {
+  return t.installment_total && t.installment_total > 1 ? <span className="badge inst">{t.installment_no}/{t.installment_total}</span> : null
 }

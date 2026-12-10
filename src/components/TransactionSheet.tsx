@@ -1,7 +1,8 @@
-import { ArrowDownLeft, ArrowUpRight, CreditCard as CardIcon, Landmark } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, CreditCard as CardIcon, Landmark, Minus, Plus } from 'lucide-react'
 import { createContext, useCallback, useContext, useState, type FormEvent, type ReactNode } from 'react'
 import { notifyTxChanged, useLookups } from '../lib/data'
-import { todayISO } from '../lib/format'
+import { money, todayISO } from '../lib/format'
+import { addMonths, friendlyError, splitCents, uuid } from '../lib/finance'
 import { supabase } from '../lib/supabase'
 import type { CreditCard, Transaction, TxType } from '../lib/types'
 import { AmountField, CategoryPicker, Modal, Segmented, parseMoney, useTable } from '../lib/ui'
@@ -33,6 +34,12 @@ function TransactionSheet({ initial, onClose }: { initial: Draft; onClose: () =>
   const { rows: cards } = useTable<CreditCard>('credit_cards', 'name')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [installments, setInstallments] = useState(1)
+  const [mode, setMode] = useState<'total' | 'parcela'>('total')
+  const [applyNext, setApplyNext] = useState(true)
+  const isCard = draft.type === 'despesa' && !!draft.card_id
+  const canSplit = isCard && !draft.id
+  const isInstallment = !!draft.installment_group && (draft.installment_total ?? 1) > 1
 
   async function save(e: FormEvent) {
     e.preventDefault()
@@ -45,18 +52,33 @@ function TransactionSheet({ initial, onClose }: { initial: Draft; onClose: () =>
       card_id: draft.card_id || null,
       account_id: draft.card_id ? null : draft.account_id || accounts[0]?.id || null,
     }
-    const { error } = draft.id
-      ? await supabase.from('transactions').update(row).eq('id', draft.id)
-      : await supabase.from('transactions').insert(row)
+    let err
+    if (draft.id) {
+      ({ error: err } = await supabase.from('transactions').update(row).eq('id', draft.id))
+      if (!err && isInstallment && applyNext) {
+        ({ error: err } = await supabase.from('transactions')
+          .update({ description: row.description, category_id: row.category_id, card_id: row.card_id, account_id: row.account_id })
+          .eq('installment_group', draft.installment_group!).gt('installment_no', draft.installment_no ?? 0))
+      }
+    } else if (canSplit && installments > 1) {
+      const parts = mode === 'total' ? splitCents(amount, installments) : Array(installments).fill(amount)
+      const group = uuid()
+      ;({ error: err } = await supabase.from('transactions').insert(parts.map((v, k) => ({
+        ...row, amount: v, date: addMonths(draft.date, k), installment_group: group, installment_no: k + 1, installment_total: installments,
+      }))))
+    } else {
+      ({ error: err } = await supabase.from('transactions').insert(row))
+    }
     setSaving(false)
-    if (error) return setError(error.message)
+    if (err) return setError(friendlyError(err))
     notifyTxChanged()
     onClose()
   }
 
-  async function remove() {
+  async function removeFrom(fromNo: number | null) {
     if (!draft.id) return
-    await supabase.from('transactions').delete().eq('id', draft.id)
+    if (fromNo !== null && draft.installment_group) await supabase.from('transactions').delete().eq('installment_group', draft.installment_group).gte('installment_no', fromNo)
+    else await supabase.from('transactions').delete().eq('id', draft.id)
     notifyTxChanged()
     onClose()
   }
@@ -66,14 +88,17 @@ function TransactionSheet({ initial, onClose }: { initial: Draft; onClose: () =>
 
   return (
     <Modal title={draft.id ? 'Editar lançamento' : 'Novo lançamento'} onClose={onClose} onSubmit={save}
-      onDelete={draft.id ? remove : undefined} saving={saving} error={error}>
+      onDelete={draft.id && !isInstallment ? () => removeFrom(null) : undefined}
+      deleteOptions={isInstallment ? [{ label: 'Só esta', onClick: () => removeFrom(null) }, { label: 'Esta e as próximas', onClick: () => removeFrom(draft.installment_no ?? 1) }] : undefined}
+      saving={saving} error={error}>
       <Segmented<TxType> size="lg" value={draft.type} onChange={(tp) => setDraft({ ...draft, type: tp, category_id: null, card_id: tp === 'receita' ? null : draft.card_id })}
         options={[
           { value: 'despesa', label: <><ArrowUpRight size={17} /> Despesa</>, className: 't-despesa' },
           { value: 'receita', label: <><ArrowDownLeft size={17} /> Receita</>, className: 't-receita' },
         ]} />
 
-      <AmountField value={draft.amountText} onChange={(v) => setDraft({ ...draft, amountText: v })} tone={draft.type} autoFocus={!draft.id} />
+      <AmountField value={draft.amountText} onChange={(v) => setDraft({ ...draft, amountText: v })} tone={draft.type} autoFocus={!draft.id}
+        label={isInstallment ? `Valor da parcela ${draft.installment_no}/${draft.installment_total}` : canSplit && installments > 1 ? (mode === 'total' ? 'Valor total da compra' : 'Valor de cada parcela') : 'Valor'} />
 
       <label className="field"><span>Descrição</span>
         <input required placeholder={draft.type === 'despesa' ? 'Ex.: Almoço, Uber, Conta de luz' : 'Ex.: Salário, Pix recebido'} value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
@@ -101,6 +126,37 @@ function TransactionSheet({ initial, onClose }: { initial: Draft; onClose: () =>
             ))}
           </div>
         </div>
+      )}
+
+      {canSplit && (
+        <div className="inst-box">
+          <div className="inst-row">
+            <span className="field-label" style={{ margin: 0 }}>Parcelas</span>
+            <div className="stepper">
+              <button type="button" aria-label="Menos parcelas" onClick={() => setInstallments(Math.max(1, installments - 1))}><Minus size={16} /></button>
+              <span>{installments === 1 ? 'À vista' : `${installments}x`}</span>
+              <button type="button" aria-label="Mais parcelas" onClick={() => setInstallments(Math.min(24, installments + 1))}><Plus size={16} /></button>
+            </div>
+          </div>
+          {installments > 1 && <>
+            <Segmented<'total' | 'parcela'> value={mode} onChange={setMode}
+              options={[{ value: 'total', label: 'Digitei o total' }, { value: 'parcela', label: 'Digitei a parcela' }]} />
+            <span className="small muted">
+              {(() => {
+                const v = parseMoney(draft.amountText) || 0
+                const per = mode === 'total' ? v / installments : v
+                return <>{installments}x de <strong className="money" style={{ color: 'var(--text)' }}>{money(per)}</strong> · total <span className="money">{money(mode === 'total' ? v : v * installments)}</span>. Cada parcela cai na fatura do mês certo.</>
+              })()}
+            </span>
+          </>}
+        </div>
+      )}
+
+      {isInstallment && (
+        <label className="check">
+          <input type="checkbox" checked={applyNext} onChange={(e) => setApplyNext(e.target.checked)} />
+          Aplicar descrição, categoria e cartão às próximas parcelas
+        </label>
       )}
     </Modal>
   )

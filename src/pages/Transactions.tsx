@@ -5,7 +5,7 @@ import { totals, useLookups, useMonthTransactions } from '../lib/data'
 import { dayLabel, money } from '../lib/format'
 import { CategoryChip } from '../lib/icons'
 import type { CreditCard, Transaction } from '../lib/types'
-import { EmptyState, MonthPicker, Notice, PageHead, Segmented, SkeletonRows, useTable } from '../lib/ui'
+import { EmptyState, InstBadge, MonthPicker, Notice, PageHead, Segmented, SkeletonRows, useTable } from '../lib/ui'
 
 type Filter = 'todos' | 'despesa' | 'receita'
 
@@ -78,7 +78,7 @@ export default function Transactions() {
                     <div className="row-main">
                       <span className="row-title">{i.description}</span>
                       <span className="row-sub">
-                        <span className="ellipsis">{c?.name ?? 'Sem categoria'}</span>
+                        <InstBadge t={i} /><span className="ellipsis">{c?.name ?? 'Sem categoria'}</span>
                         {i.card_id && <><span className="dot-sep" /><CardIcon size={13} /> <span className="ellipsis">{card?.name ?? 'Cartão'}</span></>}
                         {i.source === 'banco' && <><span className="dot-sep" /><RefreshCw size={12} /> banco</>}
                       </span>
