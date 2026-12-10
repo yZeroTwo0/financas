@@ -1,4 +1,4 @@
-import { CreditCard as CardIcon, Inbox, Plus, RefreshCw, Search, X } from 'lucide-react'
+import { CreditCard as CardIcon, Inbox, Landmark, Plus, RefreshCw, Search, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTxSheet } from '../components/TransactionSheet'
 import { totals, useLookups, useMonthTransactions } from '../lib/data'
@@ -12,7 +12,7 @@ type Filter = 'todos' | 'despesa' | 'receita'
 export default function Transactions() {
   const [ref, setRef] = useState(() => new Date())
   const { items, loading, error } = useMonthTransactions(ref)
-  const { categories } = useLookups()
+  const { categories, accounts } = useLookups()
   const { rows: cards } = useTable<CreditCard>('credit_cards', 'name')
   const openTx = useTxSheet()
   const [filter, setFilter] = useState<Filter>('todos')
@@ -80,6 +80,7 @@ export default function Transactions() {
                       <span className="row-sub">
                         <InstBadge t={i} /><span className="ellipsis">{c?.name ?? 'Sem categoria'}</span>
                         {i.card_id && <><span className="dot-sep" /><CardIcon size={13} /> <span className="ellipsis">{card?.name ?? 'Cartão'}</span></>}
+                        {!i.card_id && i.source === 'banco' && i.account_id && <><span className="dot-sep" /><Landmark size={13} /> <span className="ellipsis">{accounts.find((a) => a.id === i.account_id)?.name ?? 'Conta'}</span></>}
                         {i.source === 'banco' && <><span className="dot-sep" /><RefreshCw size={12} /> banco</>}
                       </span>
                     </div>
