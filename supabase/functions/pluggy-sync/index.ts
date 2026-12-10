@@ -12,7 +12,8 @@ const CORS = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } })
 
-const env = (k: string) => Deno.env.get(k) ?? ''
+// tira espaços e aspas que às vezes vêm junto ao colar o valor no painel
+const env = (k: string) => (Deno.env.get(k) ?? '').trim().replace(/^["']|["']$/g, '').trim()
 
 // ---------------------------------------------------------------- Pluggy
 type Dict = Record<string, unknown>

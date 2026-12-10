@@ -63,6 +63,11 @@ create policy "dono le" on sync_runs for select using (user_id = auth.uid());
 grant select on sync_runs to authenticated;
 revoke all on sync_runs from anon;
 
+-- A Edge Function usa o papel service_role: precisa de acesso às tabelas que ela grava
+grant select, insert, update, delete on
+  sync_runs, accounts, credit_cards, transactions, loans, investments, categories
+  to service_role;
+
 -- Agendamento diário: 09:00 UTC = 06:00 em Brasília
 create extension if not exists pg_cron;
 create extension if not exists pg_net;
