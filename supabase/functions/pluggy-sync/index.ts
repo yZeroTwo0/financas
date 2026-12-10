@@ -178,7 +178,11 @@ async function syncUser(db: SupabaseClient, userId: string, counts: Record<strin
 
     // Contas e cartões
     const accounts = await listPaged<PAccount>(get, `/accounts?itemId=${itemId}`)
-    const label = (a: PAccount) => `${bank} · ${a.marketingName || a.name}`
+    // No Meu Pluggy o "conector" é sempre MeuPluggy: o nome do banco vem na própria conta
+    const label = (a: PAccount) => {
+      const extra = a.marketingName && a.marketingName !== a.name ? ` · ${a.marketingName}` : ''
+      return /meu ?pluggy/i.test(bank) ? `${a.name}${extra}` : `${bank} · ${a.marketingName || a.name}`
+    }
     const bankAcc = accounts.filter((a) => a.type === 'BANK')
     const credit = accounts.filter((a) => a.type === 'CREDIT')
 
@@ -199,6 +203,14 @@ async function syncUser(db: SupabaseClient, userId: string, counts: Record<strin
     })
     const crd = await upsertByExternal(db, 'credit_cards', userId, cardRows)
     add('cartoes', crd.inserted)
+
+    // Corrige nomes criados pela 1ª versão ("MeuPluggy · ..."); nomes que você trocou ficam
+    for (const [list, table, map] of [[bankAcc, 'accounts', acc.map], [credit, 'credit_cards', crd.map]] as const) {
+      for (const a of list) {
+        const id = map.get(a.id)
+        if (id) await db.from(table).update({ name: label(a) }).eq('id', id).like('name', 'MeuPluggy · %')
+      }
+    }
 
     // Lançamentos
     for (const a of accounts) {
