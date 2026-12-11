@@ -101,8 +101,9 @@
 
 /* ---------- base ---------- */
 *, *::before, *::after { box-sizing: border-box; }
-html, body { margin: 0; background: var(--bg); }
-body { min-height: 100dvh; overscroll-behavior-y: none; }
+html, body { margin: 0; background: var(--bg); touch-action: manipulation; overscroll-behavior: none; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { min-height: 100dvh; }
 h1, h2, h3, p { margin: 0; }
 a { color: var(--primary); text-decoration: none; }
 button { font: inherit; color: inherit; cursor: pointer; background: none; border: 0; padding: 0; }
