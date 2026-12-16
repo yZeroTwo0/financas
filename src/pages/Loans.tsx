@@ -21,7 +21,7 @@ export function useLoans() {
   const [missing, setMissing] = useState(false)
   const [loading, setLoading] = useState(true)
   const load = useCallback(async () => {
-    const { data, error } = await supabase.from('loans').select('*').order('created_at')
+    const { data, error } = await supabase.from('loans').select('*').order('first_due_date', { ascending: false }).order('created_at', { ascending: false })
     if (isSchemaMissing(error)) { setMissing(true); setLoading(false); return }
     setLoans(((data ?? []) as Loan[]).map((l) => ({ ...l, installment_amount: Number(l.installment_amount), principal: l.principal == null ? null : Number(l.principal) })))
     const { data: b } = await supabase.from('bills').select('*').not('loan_id', 'is', null).is('paid_at', null).order('due_date')
